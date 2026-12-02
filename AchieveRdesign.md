@@ -43,17 +43,14 @@ Room objects have not been created as SharedPreferences is used for local data s
 
 Navigation can be to library, search and game/{id} (with {id} being a device specific value for a selected game). This value is then retrieved from the navigation back stack and used to compare against the available games in the ViewModel.Navigation. Navigation can also be reversed. Users are alerted to any network, search and/or local problems. Where importing does not succeed, progress towards achievements can continue. And even where no games are available, navigation back is still possible.
 
-## **Wireframes**
 
-\#\#\# Home Screen
+![Home screen wireframe](Homeframe.png)
 
-\!\[Home screen wireframe\](Homeframe.png)
+### Game Screen
 
-\#\#\# Game Screen
+![Game screen wireframe](Gameframe.png)
 
-\!\[Game screen wireframe\](Gameframe.png)
+### Search Screen
 
-\#\#\# Search Screen
-
-\!\[Search screen wireframe\](Searchframe.png)
+![Search screen wireframe](Searchframe.png)
 
