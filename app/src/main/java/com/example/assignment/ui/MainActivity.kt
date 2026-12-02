@@ -91,7 +91,14 @@ fun LibraryScreen(
     var platform by rememberSaveable { mutableStateOf("") }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryQuery by rememberSaveable { mutableStateOf("") }
-    val visibleGames = games.filter { it.title.contains(libraryQuery.trim(), ignoreCase = true) || it.platform.contains(libraryQuery.trim(), ignoreCase = true) }
+    // Games are saved in insertion order, so reverse the displayed list.
+    val visibleGames = games.asReversed().filter {
+        it.title.contains(libraryQuery.trim(), ignoreCase = true) ||
+                it.platform.contains(libraryQuery.trim(), ignoreCase = true)
+    }
+    val completedGames = games.count { game ->
+        game.achievements.isNotEmpty() && game.achievements.all { it.completed }
+    }
     val completed = games.sumOf { it.achievements.count { a -> a.completed } }
     val total = games.sumOf { it.achievements.size }
 
@@ -121,6 +128,7 @@ fun LibraryScreen(
         item {
             val progress = if (total == 0) 0f else completed.toFloat() / total
             Text("Total games: ${games.size}")
+            Text("Total games completed: $completedGames")
             Text("Total achievements and trophies: $total")
             Text("Completed: $completed | Remaining: ${total - completed}")
             Text("Overall completion: ${(progress * 100).toInt()}%")
