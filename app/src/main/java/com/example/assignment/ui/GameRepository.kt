@@ -1,26 +1,26 @@
 package com.example.assignment.ui
 
 import android.content.Context
-import com.example.assignment.ui.Achievement
-import com.example.assignment.ui.Game
 import org.json.JSONArray
 import org.json.JSONObject
 
-// Local storage only. Remote data can be introduced here in a later version.
+// Local storage and remote catalogue access are kept behind the repository.
 class GameRepository(context: Context) {
     private val preferences = context.getSharedPreferences("achievement_hub", Context.MODE_PRIVATE)
+
+    private val steam = SteamSearch()
+    suspend fun searchGames(query: String) = steam.search(query)
 
     fun loadGames(): List<Game> {
         val array = JSONArray(preferences.getString("games", "[]") ?: "[]")
         return (0 until array.length()).map { i ->
             val game = array.getJSONObject(i)
             val achievements = game.getJSONArray("achievements")
-            Game(
-                game.getString("id"), game.getString("title"), game.optString("platform"),
+            Game(game.getString("id"), game.getString("title"), game.optString("platform"),
                 (0 until achievements.length()).map { j ->
                     val a = achievements.getJSONObject(j)
                     Achievement(a.getString("id"), a.getString("title"), a.getBoolean("completed"))
-                })
+                }, game.optString("steamId").takeIf { it.isNotBlank() })
         }
     }
 
@@ -32,7 +32,8 @@ class GameRepository(context: Context) {
                 achievements.put(JSONObject().put("id", a.id).put("title", a.title).put("completed", a.completed))
             }
             array.put(JSONObject().put("id", game.id).put("title", game.title)
-                .put("platform", game.platform).put("achievements", achievements))
+                .put("platform", game.platform).put("achievements", achievements)
+                .put("steamId", game.steamId ?: ""))
         }
         check(preferences.edit().putString("games", array.toString()).commit()) { "Could not save games" }
     }

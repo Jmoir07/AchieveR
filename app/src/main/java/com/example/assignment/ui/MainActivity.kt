@@ -2,7 +2,6 @@ package com.example.assignment.ui
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +13,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,11 +34,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AchievementApp(viewModel: GameViewModel) {
     val state by viewModel.uiState.collectAsState()
-    val game = state.games.find { it.id == state.selectedGameId }
-
-    BackHandler(enabled = game != null) {
-        viewModel.selectGame(null)
-    }
+    val nav = rememberNavController()
 
     // The header is included in each screen's scrollable content.
     val header: @Composable () -> Unit = {
@@ -48,15 +46,30 @@ fun AchievementApp(viewModel: GameViewModel) {
     }
 
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        if (game == null) {
-            LibraryScreen(state.games, viewModel::addGame,
-                viewModel::selectGame, viewModel::removeGame, header)
-        } else {
-            key(game.id) {
-                GameScreen(game, { viewModel.selectGame(null) },
-                    { title -> viewModel.addAchievement(game.id, title) },
-                    { id -> viewModel.toggleAchievement(game.id, id) },
-                    { id -> viewModel.removeAchievement(game.id, id) }, header)
+        NavHost(navController = nav, startDestination = "library", modifier = Modifier.fillMaxSize()) {
+            composable("library") {
+                LibraryScreen(state.games, viewModel::addGame,
+                    { id -> nav.navigate("game/$id") }, viewModel::removeGame,
+                    { nav.navigate("search") }, header)
+            }
+            composable("search") {
+                SearchScreen(state, viewModel::setSearchQuery, viewModel::searchGames,
+                    viewModel::importGame, { nav.popBackStack() }, header)
+            }
+            composable("game/{id}") { entry ->
+                val game = state.games.find { it.id == entry.arguments?.getString("id") }
+                if (game == null) {
+                    LazyColumn(contentPadding = PaddingValues(16.dp)) {
+                        item { header() }
+                        item { Text("Game unavailable.") }
+                        item { TextButton(onClick = { nav.popBackStack() }) { Text("Back to games") } }
+                    }
+                } else {
+                    GameScreen(game, { nav.popBackStack() },
+                        { title -> viewModel.addAchievement(game.id, title) },
+                        { id -> viewModel.toggleAchievement(game.id, id) },
+                        { id -> viewModel.removeAchievement(game.id, id) }, header)
+                }
             }
         }
     }
@@ -68,6 +81,7 @@ fun LibraryScreen(
     onAdd: (String, String) -> Unit,
     onSelect: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onSearch: () -> Unit,
     header: @Composable () -> Unit
 ) {
     var title by rememberSaveable { mutableStateOf("") }
@@ -84,6 +98,7 @@ fun LibraryScreen(
     ) {
         item { header() }
         item { Text("My games", style = MaterialTheme.typography.titleLarge) }
+        item { Button(onClick = onSearch) { Text("Search Steam") } }
         item {
             OutlinedTextField(value = title, onValueChange = { title = it },
                 label = { Text("Game name") }, singleLine = true,
@@ -201,4 +216,40 @@ fun GameProgress(game: Game) {
     val progress = if (total == 0) 0f else completed.toFloat() / total
     Text("$completed/$total completed (${(progress * 100).toInt()}%)")
     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+}
+
+
+@Composable
+fun SearchScreen(state: GameUiState, onQuery: (String) -> Unit, onSearch: () -> Unit,
+                 onImport: (SearchGame) -> Unit, onBack: () -> Unit,
+                 header: @Composable () -> Unit) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { header() }
+        item { TextButton(onClick = onBack) { Text("Back to games") } }
+        item { Text("Search Steam", style = MaterialTheme.typography.titleLarge) }
+        item {
+            OutlinedTextField(value = state.searchQuery, onValueChange = onQuery,
+                enabled = !state.searching, label = { Text("Game name") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+        }
+        item {
+            Button(onClick = onSearch, enabled = !state.searching && state.searchQuery.isNotBlank()) {
+                Text("Search")
+            }
+        }
+        if (state.searching) item { CircularProgressIndicator() }
+        state.searchMessage?.let { message -> item { Text(message) } }
+        item { Text("Import a title, then add achievements manually.") }
+        items(state.searchResults, key = { it.id }) { game ->
+            val added = state.games.any { it.steamId == game.id }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(game.title, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onImport(game) }, enabled = !added) {
+                    Text(if (added) "Added" else "Add")
+                }
+            }
+            HorizontalDivider()
+        }
+    }
 }

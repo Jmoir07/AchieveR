@@ -2,7 +2,9 @@ package com.example.assignment.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import com.example.assignment.ui.GameRepository
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -23,7 +25,35 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectGame(id: String?) { _uiState.update { it.copy(selectedGameId = id) } }
+    fun setSearchQuery(query: String) {
+        if (!_uiState.value.searching) _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun searchGames() {
+        val query = _uiState.value.searchQuery.trim()
+        if (query.isBlank() || _uiState.value.searching) return
+        _uiState.update { it.copy(searching = true, searchResults = emptyList(), searchMessage = null) }
+        viewModelScope.launch {
+            try {
+                val results = repository.searchGames(query)
+                _uiState.update { it.copy(searchResults = results,
+                    searchMessage = if (results.isEmpty()) "No games found." else null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(searchMessage = "Search failed. Check your internet connection and try again.") }
+            } finally {
+                _uiState.update { it.copy(searching = false) }
+            }
+        }
+    }
+
+    fun importGame(game: SearchGame) {
+        if (_uiState.value.games.any { it.steamId == game.id }) return
+        save(_uiState.value.games + Game(UUID.randomUUID().toString(), game.title,
+            "Steam", steamId = game.id))
+    }
+
     fun clearError() { _uiState.update { it.copy(error = null) } }
 
     private fun save(games: List<Game>) {
