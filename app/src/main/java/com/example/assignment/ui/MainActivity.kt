@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -54,7 +56,7 @@ fun AchievementApp(viewModel: GameViewModel) {
             }
             composable("search") {
                 SearchScreen(state, viewModel::setSearchQuery, viewModel::searchGames,
-                    viewModel::importGame, { nav.popBackStack() }, header)
+                    viewModel::importGame, { nav.popBackStack() }, header, viewModel::setSearchPlatform)
             }
             composable("game/{id}") { entry ->
                 val game = state.games.find { it.id == entry.arguments?.getString("id") }
@@ -68,7 +70,8 @@ fun AchievementApp(viewModel: GameViewModel) {
                     GameScreen(game, { nav.popBackStack() },
                         { title -> viewModel.addAchievement(game.id, title) },
                         { id -> viewModel.toggleAchievement(game.id, id) },
-                        { id -> viewModel.removeAchievement(game.id, id) }, header)
+                        { id -> viewModel.removeAchievement(game.id, id) }, header,
+                        { viewModel.refreshImages(game.id) }, state.importing || state.searching)
                 }
             }
         }
@@ -87,6 +90,8 @@ fun LibraryScreen(
     var title by rememberSaveable { mutableStateOf("") }
     var platform by rememberSaveable { mutableStateOf("") }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var libraryQuery by rememberSaveable { mutableStateOf("") }
+    val visibleGames = games.filter { it.title.contains(libraryQuery.trim(), ignoreCase = true) || it.platform.contains(libraryQuery.trim(), ignoreCase = true) }
     val completed = games.sumOf { it.achievements.count { a -> a.completed } }
     val total = games.sumOf { it.achievements.size }
 
@@ -98,7 +103,7 @@ fun LibraryScreen(
     ) {
         item { header() }
         item { Text("My games", style = MaterialTheme.typography.titleLarge) }
-        item { Button(onClick = onSearch) { Text("Search Steam") } }
+        item { Button(onClick = onSearch) { Text("Search games online") } }
         item {
             OutlinedTextField(value = title, onValueChange = { title = it },
                 label = { Text("Game name") }, singleLine = true,
@@ -113,15 +118,33 @@ fun LibraryScreen(
             Button(onClick = { onAdd(title, platform); title = ""; platform = "" },
                 enabled = title.isNotBlank()) { Text("Add game") }
         }
-        item { Text("Games: ${games.size} | Achievements: $completed/$total") }
+        item {
+            val progress = if (total == 0) 0f else completed.toFloat() / total
+            Text("Total games: ${games.size}")
+            Text("Total achievements and trophies: $total")
+            Text("Completed: $completed | Remaining: ${total - completed}")
+            Text("Overall completion: ${(progress * 100).toInt()}%")
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        }
+        item {
+            OutlinedTextField(value = libraryQuery, onValueChange = { libraryQuery = it },
+                label = { Text("Search your games") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+        }
+        if (games.isNotEmpty() && visibleGames.isEmpty()) item { Text("No matching games.") }
         if (games.isEmpty()) {
             item { Text("No games yet. Add a game above.") }
         }
-        items(games, key = { it.id }) { game ->
+        items(visibleGames, key = { it.id }) { game ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(game.title, style = MaterialTheme.typography.titleMedium)
-                    if (game.platform.isNotBlank()) Text(game.platform)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GameImage(game.imageUrl, Modifier.size(84.dp, 56.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(game.title, style = MaterialTheme.typography.titleMedium)
+                            if (game.platform.isNotBlank()) Text(game.platform)
+                        }
+                    }
                     GameProgress(game)
                     Row {
                         Button(onClick = { onSelect(game.id) }) { Text("View") }
@@ -152,7 +175,9 @@ fun GameScreen(
     onAdd: (String) -> Unit,
     onToggle: (String) -> Unit,
     onRemove: (String) -> Unit,
-    header: @Composable () -> Unit
+    header: @Composable () -> Unit,
+    onRefreshImages: () -> Unit,
+    busy: Boolean
 ) {
     var title by rememberSaveable(game.id) { mutableStateOf("") }
     var filter by rememberSaveable(game.id) { mutableStateOf("All") }
@@ -173,9 +198,15 @@ fun GameScreen(
         item { header() }
         item { TextButton(onClick = onBack) { Text("Back to games") } }
         item {
+            GameImage(game.imageUrl, Modifier.size(160.dp, 90.dp))
             Text(game.title, style = MaterialTheme.typography.titleLarge)
             if (game.platform.isNotBlank()) Text(game.platform)
             GameProgress(game)
+        }
+        if (game.steamId != null || game.psrayId != null) item {
+            TextButton(onClick = onRefreshImages, enabled = !busy) {
+                Text(if (busy) "Loading..." else "Refresh images")
+            }
         }
         item {
             OutlinedTextField(value = title, onValueChange = { title = it },
@@ -201,7 +232,13 @@ fun GameScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = achievement.completed,
                     onCheckedChange = { onToggle(achievement.id) })
-                Text(achievement.title, modifier = Modifier.weight(1f))
+                GameImage(achievement.imageUrl, Modifier.size(40.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(achievement.title)
+                    if (achievement.type.isNotBlank()) Text(achievement.type.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodySmall)
+                    if (achievement.description.isNotBlank()) Text(achievement.description, style = MaterialTheme.typography.bodySmall)
+                }
                 TextButton(onClick = { onRemove(achievement.id) }) { Text("Remove") }
             }
             HorizontalDivider()
@@ -222,34 +259,55 @@ fun GameProgress(game: Game) {
 @Composable
 fun SearchScreen(state: GameUiState, onQuery: (String) -> Unit, onSearch: () -> Unit,
                  onImport: (SearchGame) -> Unit, onBack: () -> Unit,
-                 header: @Composable () -> Unit) {
+                 header: @Composable () -> Unit, onPlatform: (String) -> Unit) {
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { header() }
         item { TextButton(onClick = onBack) { Text("Back to games") } }
-        item { Text("Search Steam", style = MaterialTheme.typography.titleLarge) }
+        item { Text("Search games online", style = MaterialTheme.typography.titleLarge) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Steam", "PlayStation").forEach { platform ->
+                    FilterChip(selected = state.searchPlatform == platform, onClick = { onPlatform(platform) },
+                        enabled = !state.searching && !state.importing, label = { Text(platform) })
+                }
+            }
+        }
         item {
             OutlinedTextField(value = state.searchQuery, onValueChange = onQuery,
-                enabled = !state.searching, label = { Text("Game name") }, singleLine = true,
+                enabled = !state.searching && !state.importing, label = { Text("Game name") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth())
         }
         item {
-            Button(onClick = onSearch, enabled = !state.searching && state.searchQuery.isNotBlank()) {
+            Button(onClick = onSearch, enabled = !state.searching && !state.importing && state.searchQuery.isNotBlank()) {
                 Text("Search")
             }
         }
-        if (state.searching) item { CircularProgressIndicator() }
+        if (state.searching || state.importing) item { CircularProgressIndicator(); Text(if (state.importing) "Downloading achievements..." else "Searching...") }
         state.searchMessage?.let { message -> item { Text(message) } }
-        item { Text("Import a title, then add achievements manually.") }
+        item { Text("Import a game and its available achievements.") }
         items(state.searchResults, key = { it.id }) { game ->
-            val added = state.games.any { it.steamId == game.id }
+            val existing = state.games.find { if (game.source == "Steam") it.steamId == game.id else it.psrayId == game.id }
+            val added = existing != null && existing.achievements.isNotEmpty()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(game.title, modifier = Modifier.weight(1f))
-                TextButton(onClick = { onImport(game) }, enabled = !added) {
-                    Text(if (added) "Added" else "Add")
+                GameImage(game.imageUrl, Modifier.size(84.dp, 56.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) { Text(game.title); Text(game.platform, style = MaterialTheme.typography.bodySmall) }
+                TextButton(onClick = { onImport(game) }, enabled = !added && !state.importing && !state.searching) {
+                    Text(if (added) "Added" else if (existing != null) "Retry" else "Import")
                 }
             }
             HorizontalDivider()
         }
+    }
+}
+
+// Images are optional; Coil loads and caches them without blocking the UI.
+// Library reference: https://coil-kt.github.io/coil/compose/
+@Composable
+fun GameImage(url: String, modifier: Modifier = Modifier) {
+    if (url.startsWith("https://")) {
+        AsyncImage(model = url, contentDescription = null, modifier = modifier,
+            contentScale = ContentScale.Fit)
     }
 }

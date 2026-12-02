@@ -7,7 +7,7 @@ import java.net.URL
 import java.net.URLEncoder
 import javax.net.ssl.HttpsURLConnection
 
-data class SearchGame(val id: String, val title: String)
+data class SearchGame(val id: String, val title: String, val source: String = "Steam", val platform: String = "Steam", val imageUrl: String = "")
 
 // Unofficial Steam Store search endpoint. No account or API key is required.
 // Endpoint reference: https://github.com/koksny/SteamBIG/blob/main/docs/STEAM_API.md
@@ -31,10 +31,34 @@ class SteamSearch {
                 val id = item.optString("id")
                 val title = item.optString("name")
                 if (id.isBlank() || title.isBlank() || (item.has("type") && item.optString("type") != "app")) null
-                else SearchGame(id, title)
+                else SearchGame(id, title, imageUrl = item.optString("tiny_image").ifBlank { steamCover(id) })
             }.distinctBy { it.id }
         } finally {
             connection.disconnect()
         }
     }
+    // Community-documented endpoint: https://steamapi.xpaw.me/IPlayerService
+    // Its availability without a key is not guaranteed.
+    suspend fun achievements(id: String): List<Achievement> = withContext(Dispatchers.IO) {
+        require(id.isNotEmpty() && id.all { it.isDigit() })
+        val data = readOnlineJson("https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid=$id&language=english")
+            .getJSONObject("response").getJSONArray("achievements")
+        (0 until data.length()).map { i ->
+            val a = data.getJSONObject(i)
+            val name = a.getString("internal_name")
+            Achievement("steam-$name", a.optString("localized_name").ifBlank { name }, description = a.optString("localized_desc"), imageUrl = steamIcon(id, a.optString("icon")))
+        }.distinctBy { it.id }
+    }
 }
+
+// Steam achievement icons may be filenames rather than complete URLs.
+// Reference: https://jslth.github.io/steamr/reference/get_game_achievements.html
+internal fun steamIcon(id: String, icon: String): String = when {
+    icon.startsWith("https://") -> icon
+    icon.matches(Regex("[A-Za-z0-9._-]+")) -> "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/$id/$icon"
+    else -> ""
+}
+
+internal fun steamCover(id: String): String =
+    if (id.isNotEmpty() && id.all { it.isDigit() })
+        "https://cdn.akamai.steamstatic.com/steam/apps/$id/header.jpg" else ""
